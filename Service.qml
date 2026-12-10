@@ -68,10 +68,18 @@ Item {
     if (details && !Model.findConnection(connections, details.name)) details = null
   }
 
+  // A new command (setting or language): start it soon, also from a long backoff.
+  property bool _restarting: false
+
   function restartMonitor() {
     _failures = 0
-    if (monitorProcess.running) monitorProcess.running = false
-    else monitorRestart.restart()
+    if (monitorProcess.running) {
+      _restarting = true
+      monitorProcess.running = false
+    } else {
+      monitorRestart.interval = 200
+      monitorRestart.restart()
+    }
   }
 
   onSevpnctlChanged: restartMonitor()
@@ -102,8 +110,10 @@ Item {
       }
       root.available = false
       // Back off 1, 2, 4 ... 30 s; a missing tool is checked every 30 s.
-      var delay = root.tool === "missing" || root.tool === "outdated"
-        ? 30000 : Math.min(30000, 1000 * Math.pow(2, root._failures))
+      var delay = root._restarting ? 200
+        : root.tool === "missing" || root.tool === "outdated" ? 30000
+        : Math.min(30000, 1000 * Math.pow(2, root._failures))
+      root._restarting = false
       root._failures++
       monitorRestart.interval = delay
       monitorRestart.restart()
