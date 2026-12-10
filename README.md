@@ -2,8 +2,10 @@
 
 ![SoftEther VPN bar widget: the panel with the connection switch, the connection list and the active session](preview.png)
 
-An [Omarchy](https://omarchy.org/) bar widget for **sevpn**, the SoftEther VPN client manager (`sevpnd` service,
-`sevpnctl` CLI and `sevpn-gui`).
+An [Omarchy](https://omarchy.org/) bar widget for [sevpn](https://github.com/mfabijanic/sevpn), the SoftEther VPN
+client manager (`sevpnd` service, `sevpnctl` CLI and `sevpn-gui`).
+
+This is an independent project. It is not affiliated with or endorsed by the SoftEther VPN Project.
 
 - **Bar icon**: a locked shield while a VPN is connected, a shield with arrows while one connects, an urgent
   warning when a connection failed or `sevpnctl` is missing or too old, and a dimmed crossed-out shield when
@@ -24,7 +26,18 @@ reports a change (and every 30 s as a safety net). While the panel is open it al
 details (every 2 s by default). Connecting and disconnecting run `sevpnctl -c <name> up --no-wait` and
 `sevpnctl -c <name> down`. It sends no notifications of its own, since `sevpn-gui` already does.
 
-It needs sevpn 0.2.0 or newer (`sevpnctl monitor`).
+## Requirements
+
+The widget is a front end for sevpn, which is installed separately:
+
+- [sevpn](https://github.com/mfabijanic/sevpn) 0.2.0 or newer (for `sevpnctl monitor`); see
+  [Build and install](https://github.com/mfabijanic/sevpn#build-and-install).
+- SoftEther VPN Client, which sevpn controls.
+- At least one connection set up in sevpn.
+
+Without sevpn the bar icon shows a warning. This is sevpn's own window, which *Open sevpn* starts:
+
+<a href="https://github.com/mfabijanic/sevpn"><img src="https://raw.githubusercontent.com/mfabijanic/sevpn/main/docs/screenshot.png" alt="The sevpn window, a separate program: the connection list and an active VPN session" width="600"></a>
 
 ## Install
 
