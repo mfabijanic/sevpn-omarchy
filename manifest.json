@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "io.github.mfabijanic.sevpn",
+  "name": "SoftEther VPN",
+  "version": "0.1.0",
+  "author": "Matej Fabijanić",
+  "license": "GPL-3.0-or-later",
+  "description": "SoftEther VPN connections from sevpn in the Omarchy bar: state at a glance, connect and disconnect, session details.",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "Panel.qml"
+  },
+  "barWidget": {
+    "displayName": "SoftEther VPN",
+    "description": "State of the sevpn VPN connections; connect, disconnect and see the active session.",
+    "category": "Network",
+    "allowMultiple": false,
+    "defaultSection": "right",
+    "defaults": {
+      "sevpnctlPath": "sevpnctl",
+      "refreshIntervalSec": 2
+    },
+    "schema": [
+      {
+        "key": "sevpnctlPath",
+        "type": "string",
+        "label": "sevpnctl command",
+        "defaultValue": "sevpnctl"
+      },
+      {
+        "key": "refreshIntervalSec",
+        "type": "integer",
+        "label": "Session details refresh while the panel is open (seconds)",
+        "min": 1,
+        "max": 60,
+        "step": 1,
+        "defaultValue": 2
+      }
+    ]
+  }
+}
