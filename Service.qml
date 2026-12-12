@@ -8,7 +8,9 @@ import "Model.js" as Model
 // sevpn daemon over D-Bus, so nothing polls while the bar sits idle), details
 // from `sevpnctl status --json` while the panel is open, and the connect and
 // disconnect actions. Commands run as argv lists, never through a shell string
-// with values pasted in.
+// with values pasted in. Output is read in chunks and kept only up to a limit,
+// and the one-shot commands have a deadline, so a misbehaving sevpnctl can
+// neither grow the shell's memory nor leave the controls busy.
 Item {
   id: root
 
@@ -27,6 +29,8 @@ Item {
   property double now: Date.now() / 1000
   property string actionStatus: ""
   property string lastError: ""
+  // Set by the panel (translated): shown when a command misses its deadline.
+  property string timeoutMessage: "sevpnctl did not respond in time"
 
   readonly property var view: ({ tool: tool, available: available, error: daemonError, connections: connections })
   readonly property string barState: Model.barState(view)
@@ -34,6 +38,8 @@ Item {
   readonly property var primaryConnection: Model.findConnection(connections, primary)
   readonly property bool busy: actionProcess.running
   readonly property bool usable: tool === "ok" && available
+  // The kill switch of the primary connection is on: no internet bypass then.
+  readonly property bool primaryKillswitch: details !== null && details.name === primary && details.killswitch
 
   readonly property string sevpnctl: String(setting("sevpnctlPath", "sevpnctl")).trim() || "sevpnctl"
   readonly property int refreshIntervalSec: intSetting("refreshIntervalSec", 2, 1, 60)
@@ -55,6 +61,7 @@ Item {
 
   property int _failures: 0
   property bool _gotLine: false
+  property var _monitorLines: null
 
   function applyLine(line) {
     var parsed = Model.parseMonitorLine(line)
@@ -90,6 +97,7 @@ Item {
     interval: 200
     onTriggered: {
       root._gotLine = false
+      root._monitorLines = null
       monitorProcess.running = true
     }
   }
@@ -99,8 +107,17 @@ Item {
     running: true
     command: ["sh", "-c", "command -v \"$1\" >/dev/null 2>&1 || exit " + Model.EXIT_MISSING + "; exec \"$@\"",
               "sh", root.sevpnctl, "--lang", root.lang, "monitor"]
-    stdout: SplitParser { onRead: function(line) { root.applyLine(line) } }
-    stderr: StdioCollector { waitForEnd: true }
+    // Chunks, split here: a line longer than MAX_LINE is dropped as it arrives.
+    stdout: SplitParser {
+      splitMarker: ""
+      onRead: function(data) {
+        var r = Model.splitBounded(root._monitorLines, data, Model.MAX_LINE)
+        root._monitorLines = r.state
+        for (var i = 0; i < r.lines.length; i++) root.applyLine(r.lines[i])
+      }
+    }
+    // Read and dropped, so a chatty stderr neither blocks it nor piles up.
+    stderr: SplitParser { splitMarker: ""; onRead: function(data) {} }
     onExited: function(exitCode) {
       if (exitCode === Model.EXIT_MISSING) {
         root.tool = "missing"
@@ -124,10 +141,18 @@ Item {
 
   readonly property string detailName: primaryConnection && Model.isActive(primaryConnection.state) ? primary : ""
 
+  property string _statusText: ""
+  property bool _statusOverflow: false
+  property bool _statusTimedOut: false
+
   function refreshDetails() {
     if (detailName === "" || !Model.validName(detailName) || statusProcess.running) return
+    _statusText = ""
+    _statusOverflow = false
+    _statusTimedOut = false
     statusProcess.command = [root.sevpnctl, "--lang", root.lang, "-c", detailName, "status", "--json"]
     statusProcess.running = true
+    statusDeadline.restart()
   }
 
   onDetailNameChanged: { details = null; if (watchDetails) refreshDetails() }
@@ -148,25 +173,57 @@ Item {
     onTriggered: root.now = Date.now() / 1000
   }
 
+  // A stalled status call is stopped; the next refresh tries again.
+  Timer {
+    id: statusDeadline
+    interval: Model.STATUS_TIMEOUT_MS
+    onTriggered: {
+      root._statusTimedOut = true
+      statusProcess.running = false
+    }
+  }
+
   Process {
     id: statusProcess
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: {
-        var parsed = Model.parseStatus(text)
+    stdout: SplitParser {
+      splitMarker: ""
+      onRead: function(data) {
+        if (root._statusOverflow) return
+        var r = Model.appendBounded(root._statusText, data, Model.MAX_STATUS)
+        root._statusText = r.text
+        if (r.overflow) {
+          // Too big to be a status: stop reading and drop it.
+          root._statusOverflow = true
+          statusProcess.running = false
+        }
+      }
+    }
+    onExited: function(exitCode) {
+      statusDeadline.stop()
+      if (exitCode === 0 && !root._statusTimedOut && !root._statusOverflow) {
+        var parsed = Model.parseStatus(root._statusText)
         if (parsed && parsed.name === root.detailName) root.details = parsed
       }
+      root._statusText = ""
     }
   }
 
   // ---- actions ----
 
+  property string _actionOut: ""
+  property string _actionErr: ""
+  property bool _actionTimedOut: false
+
   function run(command, label) {
     if (actionProcess.running) return
     lastError = ""
     actionStatus = label
+    _actionOut = ""
+    _actionErr = ""
+    _actionTimedOut = false
     actionProcess.command = command
     actionProcess.running = true
+    actionDeadline.restart()
   }
 
   function connect(name, label) {
@@ -179,6 +236,11 @@ Item {
     if (!usable || !Model.validName(name)) return
     lastUsed = name
     run([root.sevpnctl, "--lang", root.lang, "-c", name, "down"], label)
+  }
+
+  function setBypass(name, enabled, label) {
+    if (!usable || !Model.validName(name)) return
+    run([root.sevpnctl, "--lang", root.lang, "-c", name, "bypass", enabled ? "on" : "off"], label)
   }
 
   // labels: { connect: "...", disconnect: "..." } already translated, %1 = name.
@@ -199,13 +261,34 @@ Item {
     onTriggered: root.actionStatus = ""
   }
 
+  // A stalled action is stopped, so the controls never stay busy.
+  Timer {
+    id: actionDeadline
+    interval: Model.ACTION_TIMEOUT_MS
+    onTriggered: {
+      root._actionTimedOut = true
+      actionProcess.running = false
+    }
+  }
+
+  // Its messages are a line or two: the first MAX_ACTION_OUTPUT characters are kept.
   Process {
     id: actionProcess
-    stdout: StdioCollector { id: actionStdout; waitForEnd: true }
-    stderr: StdioCollector { id: actionStderr; waitForEnd: true }
+    stdout: SplitParser {
+      splitMarker: ""
+      onRead: function(data) { root._actionOut = Model.appendBounded(root._actionOut, data, Model.MAX_ACTION_OUTPUT).text }
+    }
+    stderr: SplitParser {
+      splitMarker: ""
+      onRead: function(data) { root._actionErr = Model.appendBounded(root._actionErr, data, Model.MAX_ACTION_OUTPUT).text }
+    }
     onExited: function(exitCode) {
-      if (exitCode !== 0) {
-        var message = String(actionStderr.text || actionStdout.text || "").trim()
+      actionDeadline.stop()
+      if (root._actionTimedOut) {
+        root.lastError = root.timeoutMessage
+        root.actionStatus = ""
+      } else if (exitCode !== 0) {
+        var message = String(root._actionErr || root._actionOut || "").trim()
         root.lastError = Model.cleanText(message.split("\n").pop()) || "sevpnctl: exit " + exitCode
         root.actionStatus = ""
       } else {

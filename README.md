@@ -15,23 +15,37 @@ This is an independent project. It is not affiliated with or endorsed by the Sof
   disconnect), and the session of the active connection: server, addresses, interface, protocol, time
   connected, data sent and received, and whether IPv6 outside the VPN is blocked and the kill switch is on.
   *Open sevpn* starts `sevpn-gui` for settings, logs and diagnostics.
+- **Internet bypass**: a switch below the main one, shown while the main connection is connected and allows
+  the [internet bypass](https://github.com/mfabijanic/sevpn#internet-bypass) (sevpn 0.5.0 or newer). With the bypass on,
+  internet traffic and DNS go through the local network and the company networks stay reachable through the
+  VPN. The switch is greyed out while the kill switch is on. The connection list, the session details
+  and the tooltip show when the bypass is on.
 - **Mouse**: left click opens the panel, right click connects or disconnects the main connection, middle click
   opens `sevpn-gui`.
-- **Keyboard** (panel open): arrows and Enter, Space for the main connection, `O` to open `sevpn-gui`.
+- **Keyboard** (panel open): arrows and Enter, Space for the main connection, `B` for the internet bypass, `O`
+  to open `sevpn-gui`.
 - **Language**: follows Omarchy's language (English and Croatian; others fall back to English), including the
   messages that come from `sevpnctl`.
 
 The widget does not poll: it keeps one `sevpnctl monitor` running, which prints a line when the sevpn service
 reports a change (and every 30 s as a safety net). While the panel is open it also reads `sevpnctl status --json` for the session
 details (every 2 s by default). Connecting and disconnecting run `sevpnctl -c <name> up --no-wait` and
-`sevpnctl -c <name> down`. It sends no notifications of its own, since `sevpn-gui` already does.
+`sevpnctl -c <name> down`, and the bypass switch runs `sevpnctl -c <name> bypass on|off`. It sends no
+notifications of its own, since `sevpn-gui` already does.
+
+The widget reads the output of `sevpnctl` in chunks and keeps only a bounded amount: a monitor line over
+64 KiB is dropped, a status over 256 KiB is stopped and dropped, and an action keeps the first 8 KiB of its
+messages. A status call that takes longer than 10 s is stopped, and so is an action that takes longer
+than 30 s, which then shows an error. A stalled `sevpnctl` therefore cannot keep the controls busy.
 
 ## Requirements
 
 The widget is a front end for sevpn, which is installed separately:
 
-- [sevpn](https://github.com/mfabijanic/sevpn) 0.2.0 or newer (for `sevpnctl monitor`); see
-  [Build and install](https://github.com/mfabijanic/sevpn#build-and-install).
+- [sevpn](https://github.com/mfabijanic/sevpn) 0.2.0 or newer (for `sevpnctl monitor`), and 0.5.0 or newer
+  for the internet bypass switch; see [Build and install](https://github.com/mfabijanic/sevpn#build-and-install).
+  The bypass switch also needs a connection that allows it (`allow_bypass`, "Allow internet bypass" in
+  sevpn's connection editor).
 - SoftEther VPN Client, which sevpn controls.
 - At least one connection set up in sevpn.
 

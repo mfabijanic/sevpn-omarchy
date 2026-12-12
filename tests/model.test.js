@@ -9,7 +9,7 @@ test("parses monitor lines", () => {
   const v = M.parseMonitorLine(line([conn("office", "connected"), conn("home", "disconnected")]))
   assert.equal(v.available, true)
   assert.equal(v.connections.length, 2)
-  assert.deepEqual(v.connections[0], { name: "office", state: "connected", server: "vpn.example.com", hub: "HUB", interface: "vpn_office", error: "" })
+  assert.deepEqual(v.connections[0], { name: "office", state: "connected", server: "vpn.example.com", hub: "HUB", interface: "vpn_office", error: "", bypass: false, bypassAllowed: false })
 })
 
 test("daemon unavailable", () => {
@@ -124,9 +124,74 @@ test("catalogs cover the keys the model and panel use", () => {
   for (const s of ["disconnected", "connecting", "configuring", "connected", "reconnecting", "disconnecting", "failed"]) used.add(M.stateKey(s))
   for (const s of ["starting", "missing", "outdated", "unavailable", "none"]) used.add("bar." + s)
   used.add("tooltip.connection")
+  used.add("tooltip.bypass")
   for (const key of used) assert.ok(key in en, "missing in en.json: " + key)
   for (const file of fs.readdirSync(dir)) {
     const cat = JSON.parse(fs.readFileSync(path.join(dir, file), "utf8"))
     assert.deepEqual(Object.keys(cat).sort(), Object.keys(en).sort(), file)
   }
+})
+
+test("collects chunked output up to a limit", () => {
+  let r = M.appendBounded("", "abc", 5)
+  assert.deepEqual(r, { text: "abc", overflow: false })
+  r = M.appendBounded(r.text, "def", 5)
+  assert.deepEqual(r, { text: "abcde", overflow: true })
+  assert.deepEqual(M.appendBounded(null, undefined, 5), { text: "", overflow: false })
+  assert.equal(M.appendBounded("", "x".repeat(10 * M.MAX_ACTION_OUTPUT), M.MAX_ACTION_OUTPUT).text.length, M.MAX_ACTION_OUTPUT)
+})
+
+test("splits chunked lines and drops oversized ones", () => {
+  const feed = (chunks, max) => {
+    let state = null
+    const out = []
+    for (const c of chunks) {
+      const r = M.splitBounded(state, c, max)
+      state = r.state
+      out.push(...r.lines)
+    }
+    return { out, state }
+  }
+  assert.deepEqual(feed(["a", "b\nc", "d\n", "\n"], 10).out, ["ab", "cd", ""])
+  // A line that grows past the limit over several chunks is dropped up to its
+  // newline, and nothing of it is kept meanwhile.
+  const long = feed(["ok\n12345", "67890", "abc", "def\nnext\n"], 8)
+  assert.deepEqual(long.out, ["ok", "next"])
+  const mid = feed(["x".repeat(20), "y".repeat(20)], 8)
+  assert.deepEqual(mid.out, [])
+  assert.deepEqual(mid.state, { buffer: "", discarding: true })
+  assert.deepEqual(feed(["123456789\nshort\n"], 8).out, ["short"])
+  assert.deepEqual(feed(["12345678\n"], 8).out, ["12345678"])
+  // An unfinished line stays buffered for the next chunk.
+  assert.deepEqual(feed(["par"], 8).state, { buffer: "par", discarding: false })
+})
+
+test("internet bypass fields", () => {
+  const v = M.parseMonitorLine(line([
+    conn("office", "connected", { bypass_allowed: true, bypass: true }),
+    conn("home", "connected", { bypass_allowed: "yes", bypass: 1 }),
+    conn("old", "connected")
+  ]))
+  assert.deepEqual(v.connections.map((c) => [c.bypassAllowed, c.bypass]), [[true, true], [false, false], [false, false]])
+  const s = M.parseStatus(JSON.stringify({ name: "office", killswitch: true, bypass: true }))
+  assert.equal(s.bypass, true)
+  assert.equal(s.killswitch, true)
+  assert.equal(M.parseStatus(JSON.stringify({ name: "office" })).bypass, false)
+})
+
+test("internet bypass availability", () => {
+  const c = (state, bypassAllowed, bypass) => ({ name: "a", state, bypassAllowed, bypass })
+  assert.equal(M.bypassAvailable(c("connected", true, false)), true)
+  assert.equal(M.bypassAvailable(c("connected", false, true)), true)
+  assert.equal(M.bypassAvailable(c("connected", false, false)), false)
+  assert.equal(M.bypassAvailable(c("connecting", true, false)), false)
+  assert.equal(M.bypassAvailable(c("disconnected", true, true)), false)
+  assert.equal(M.bypassAvailable(null), false)
+})
+
+test("tooltip marks the internet bypass", () => {
+  const tr = (k) => ({ "title": "T", "tooltip.connection": "%1: %2", "tooltip.bypass": "%1: %2 · bypass", "state.connected": "Connected", "state.disconnected": "Off" })[k] || k
+  const view = { tool: "ok", available: true, connections: [
+    { name: "office", state: "connected", bypass: true }, { name: "home", state: "disconnected", bypass: true }] }
+  assert.equal(M.tooltip(view, tr), "T\noffice: Connected · bypass\nhome: Off")
 })

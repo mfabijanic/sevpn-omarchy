@@ -2,10 +2,10 @@
   "schemaVersion": 1,
   "id": "io.github.mfabijanic.sevpn",
   "name": "SoftEther VPN",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "author": "Matej Fabijanić",
   "license": "GPL-3.0-or-later",
-  "description": "SoftEther VPN connections from sevpn in the Omarchy bar: state at a glance, connect and disconnect, session details.",
+  "description": "SoftEther VPN connections from sevpn in the Omarchy bar: state at a glance, connect and disconnect, session details, internet bypass.",
   "kinds": [
     "bar-widget"
   ],
@@ -14,7 +14,7 @@
   },
   "barWidget": {
     "displayName": "SoftEther VPN",
-    "description": "State of the sevpn VPN connections; connect, disconnect and see the active session.",
+    "description": "State of the sevpn VPN connections; connect, disconnect, switch the internet bypass and see the active session.",
     "category": "Network",
     "allowMultiple": false,
     "defaultSection": "right",

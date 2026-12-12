@@ -17,11 +17,13 @@ Panel {
 
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
 
-  // Keyboard cursor over one flat list: the switch, each connection, then "Open sevpn".
+  // Keyboard cursor over one flat list: the switch, the internet bypass (when
+  // offered), each connection, then "Open sevpn".
   property int cursorIndex: 0
   property bool cursorActive: false
   readonly property var connections: vpn.connections
-  readonly property int connectionBase: 1
+  readonly property int bypassIndex: 1
+  readonly property int connectionBase: bypassVisible ? 2 : 1
   readonly property int openIndex: connectionBase + (vpn.usable ? connections.length : 0)
   readonly property int cursorCount: openIndex + 1
 
@@ -31,6 +33,12 @@ Panel {
   readonly property string fontFamily: bar && bar.fontFamily ? bar.fontFamily : Style.font.family
   readonly property string barState: vpn.barState
   readonly property bool problem: barState === "failed" || barState === "missing" || barState === "outdated"
+
+  // Internet bypass of the primary connection (sevpn 0.5.0+): offered while it is
+  // connected and allows it; not with the kill switch, except to switch it off.
+  readonly property bool bypassVisible: vpn.usable && Model.bypassAvailable(vpn.primaryConnection)
+  readonly property bool bypassOn: bypassVisible && vpn.primaryConnection.bypass
+  readonly property bool bypassEnabled: bypassVisible && (bypassOn || !vpn.primaryKillswitch)
 
   // Translated templates for the service's status line (%1 = connection name).
   readonly property var actionLabels: ({ connect: strings.t("status.connecting"), disconnect: strings.t("status.disconnecting") })
@@ -43,12 +51,15 @@ Panel {
     Qt.callLater(function() { keyCatcher.forceActiveFocus() })
   }
 
+  onCursorCountChanged: cursorIndex = Math.min(cursorIndex, cursorCount - 1)
+
   function moveCursor(dy) {
     cursorIndex = Math.max(0, Math.min(cursorCount - 1, cursorIndex + dy))
   }
 
   function activateCursor() {
     if (cursorIndex === 0) togglePrimary()
+    else if (bypassVisible && cursorIndex === bypassIndex) toggleBypass()
     else if (cursorIndex < openIndex) vpn.toggle(connections[cursorIndex - connectionBase].name, actionLabels)
     else openApp()
   }
@@ -56,6 +67,12 @@ Panel {
   function togglePrimary() {
     if (vpn.primary !== "") vpn.toggle(vpn.primary, actionLabels)
     else if (!opened) open()
+  }
+
+  function toggleBypass() {
+    if (!bypassEnabled || vpn.busy) return
+    var on = !bypassOn
+    vpn.setBypass(vpn.primary, on, Model.format(strings.t(on ? "status.bypassOn" : "status.bypassOff"), [vpn.primary]))
   }
 
   function openApp() {
@@ -75,7 +92,9 @@ Panel {
   // Second line of a connection row: state and server, or the error of a failed one.
   function rowDetail(c) {
     if (c.state === "failed" && c.error !== "") return c.error
-    return c.server !== "" ? Model.format(strings.t("row.detail"), [stateText(c.state), c.server]) : stateText(c.state)
+    var state = stateText(c.state)
+    if (c.bypass && c.state === "connected") state = Model.format(strings.t("row.bypass"), [state])
+    return c.server !== "" ? Model.format(strings.t("row.detail"), [state, c.server]) : state
   }
 
   function heroMeta() {
@@ -104,6 +123,7 @@ Panel {
     if (isFinite(d.bytesReceived)) rows.push({ label: strings.t("detail.received"), value: Model.formatBytes(d.bytesReceived, fmt) })
     if (d.ipv6LeakBlocked) rows.push({ label: strings.t("detail.ipv6"), value: strings.t("value.blocked") })
     if (d.killswitch) rows.push({ label: strings.t("detail.killswitch"), value: strings.t("value.on") })
+    if (d.bypass) rows.push({ label: strings.t("detail.bypass"), value: strings.t("value.bypass") })
     return rows
   }
 
@@ -111,6 +131,7 @@ Panel {
     id: vpn
     settings: root.settings
     watchDetails: root.opened
+    timeoutMessage: strings.t("error.timeout")
   }
 
   BarIconButton {
@@ -150,6 +171,7 @@ Panel {
       onTabRequested: function(direction) { root.switchPanel(direction) }
       onTextKey: function(t) {
         if (t === "o" || t === "O") root.openApp()
+        else if (t === "b" || t === "B") root.toggleBypass()
         else if (t === " ") root.togglePrimary()
       }
 
@@ -210,6 +232,23 @@ Panel {
                 }
               }
             }
+          }
+
+          // Internet bypass: internet and DNS outside the VPN for now, while the
+          // VPN stays connected for the company networks.
+          Toggle {
+            visible: root.bypassVisible
+            width: parent.width
+            label: strings.t("bypass.title")
+            description: vpn.primaryKillswitch && !root.bypassOn ? strings.t("bypass.killswitchHint") : strings.t("bypass.hint")
+            checked: root.bypassOn
+            enabled: root.bypassEnabled && !vpn.busy
+            opacity: root.bypassEnabled ? 1.0 : 0.5
+            hasCursor: root.cursorActive && root.cursorIndex === root.bypassIndex
+            foreground: root.foreground
+            fontFamily: root.fontFamily
+            onHovered: function(on) { if (on) root.hover(root.bypassIndex) }
+            onClicked: root.toggleBypass()
           }
 
           Text {

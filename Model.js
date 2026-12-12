@@ -4,6 +4,12 @@
 var MAX_LINE = 65536
 var MAX_CONNECTIONS = 32
 var MAX_TEXT = 200
+var MAX_STATUS = 4 * MAX_LINE
+var MAX_ACTION_OUTPUT = 8192
+
+// Deadlines for the one-shot sevpnctl calls (all of them are single D-Bus calls).
+var STATUS_TIMEOUT_MS = 10000
+var ACTION_TIMEOUT_MS = 30000
 
 // Exit codes of the monitor wrapper in Service.qml.
 var EXIT_MISSING = 127
@@ -50,8 +56,46 @@ function parseConnection(c) {
     server: cleanText(c.server, 120),
     hub: cleanText(c.hub, 120),
     interface: cleanText(c.interface, 32),
-    error: errorText(c.error)
+    error: errorText(c.error),
+    // sevpn 0.5.0+; older versions leave them out, which hides the bypass switch.
+    bypass: c.bypass === true,
+    bypassAllowed: c.bypass_allowed === true
   }
+}
+
+// Output arrives in chunks (SplitParser with an empty marker) and is collected
+// here, so nothing beyond max is ever kept. overflow: the output was cut.
+function appendBounded(buffer, chunk, max) {
+  var text = String(buffer || "") + String(chunk || "")
+  return text.length > max ? { text: text.slice(0, max), overflow: true } : { text: text, overflow: false }
+}
+
+// Splits chunked output into lines without holding more than max characters:
+// a longer line is dropped up to its newline, and the lines after it go on.
+// state: { buffer, discarding } from the previous call (or null to start).
+function splitBounded(state, chunk, max) {
+  var buffer = state ? state.buffer : ""
+  var discarding = state ? state.discarding : false
+  var parts = String(chunk || "").split("\n")
+  var lines = []
+  for (var i = 0; i < parts.length; i++) {
+    var last = i === parts.length - 1
+    if (discarding) {
+      if (!last) discarding = false
+      continue
+    }
+    buffer += parts[i]
+    if (buffer.length > max) {
+      buffer = ""
+      discarding = last
+      continue
+    }
+    if (!last) {
+      lines.push(buffer)
+      buffer = ""
+    }
+  }
+  return { state: { buffer: buffer, discarding: discarding }, lines: lines }
 }
 
 // One line of `sevpnctl monitor`: {"available":true,"connections":[...]} or
@@ -82,7 +126,7 @@ function parseByteCount(value) {
 // `sevpnctl status --json` for one connection.
 function parseStatus(text) {
   var raw = String(text || "")
-  if (raw.length === 0 || raw.length > 4 * MAX_LINE) return null
+  if (raw.length === 0 || raw.length > MAX_STATUS) return null
   var data
   try { data = JSON.parse(raw) } catch (e) { return null }
   if (!data || typeof data !== "object" || !validName(data.name)) return null
@@ -102,7 +146,8 @@ function parseStatus(text) {
     bytesReceived: parseByteCount(session.bytes_received),
     addresses: addresses.filter(function(a) { return a !== "" }),
     killswitch: data.killswitch === true,
-    ipv6LeakBlocked: data.ipv6_leak_blocked === true
+    ipv6LeakBlocked: data.ipv6_leak_blocked === true,
+    bypass: data.bypass === true
   }
 }
 
@@ -168,6 +213,12 @@ function primaryConnection(connections, lastUsed) {
     || (list.length === 1 ? list[0].name : "")
 }
 
+// The internet bypass switch is offered for a connected connection that allows
+// it, and while it is on (so it can always be switched off), as in sevpn-gui.
+function bypassAvailable(c) {
+  return !!c && c.state === "connected" && (c.bypassAllowed === true || c.bypass === true)
+}
+
 function stateKey(state) {
   return "state." + normalizeState(state)
 }
@@ -214,7 +265,9 @@ function tooltip(view, tr) {
   }
   var list = view.connections.slice(0, 8)
   for (var i = 0; i < list.length; i++) {
-    lines.push(format(tr("tooltip.connection"), [list[i].name, tr(stateKey(list[i].state))]))
+    var c = list[i]
+    var key = c.bypass && c.state === "connected" ? "tooltip.bypass" : "tooltip.connection"
+    lines.push(format(tr(key), [c.name, tr(stateKey(c.state))]))
   }
   if (view.connections.length > list.length) lines.push("…")
   return lines.join("\n")
@@ -223,11 +276,14 @@ function tooltip(view, tr) {
 if (typeof module !== "undefined") {
   module.exports = {
     MAX_LINE: MAX_LINE, MAX_CONNECTIONS: MAX_CONNECTIONS, MAX_TEXT: MAX_TEXT,
+    MAX_STATUS: MAX_STATUS, MAX_ACTION_OUTPUT: MAX_ACTION_OUTPUT,
+    STATUS_TIMEOUT_MS: STATUS_TIMEOUT_MS, ACTION_TIMEOUT_MS: ACTION_TIMEOUT_MS,
     EXIT_MISSING: EXIT_MISSING, EXIT_USAGE: EXIT_USAGE,
     GLYPH_CONNECTED: GLYPH_CONNECTED, GLYPH_CONNECTING: GLYPH_CONNECTING,
     GLYPH_FAILED: GLYPH_FAILED, GLYPH_DISCONNECTED: GLYPH_DISCONNECTED,
     GLYPH_VPN: GLYPH_VPN, GLYPH_OPEN: GLYPH_OPEN,
     cleanText: cleanText, validName: validName, parseMonitorLine: parseMonitorLine,
+    appendBounded: appendBounded, splitBounded: splitBounded, bypassAvailable: bypassAvailable,
     parseByteCount: parseByteCount, parseStatus: parseStatus, isBusy: isBusy, isActive: isActive,
     overallState: overallState, barState: barState, barGlyph: barGlyph, stateGlyph: stateGlyph,
     findConnection: findConnection, primaryConnection: primaryConnection, stateKey: stateKey,
