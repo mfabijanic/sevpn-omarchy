@@ -1,6 +1,6 @@
 # SoftEther VPN for Omarchy
 
-![SoftEther VPN bar widget: the panel with the connection switch, the connection list and the active session](preview.png)
+![SoftEther VPN bar widget: the panel with the connection switch, the internet bypass switch, the connection list and the active session](preview.png)
 
 An [Omarchy](https://omarchy.org/) bar widget for [sevpn](https://github.com/mfabijanic/sevpn), the SoftEther VPN
 client manager (`sevpnd` service, `sevpnctl` CLI and `sevpn-gui`).
