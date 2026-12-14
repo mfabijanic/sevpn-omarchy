@@ -1,0 +1,377 @@
+#!/usr/bin/env bash
+# Sets up what the sevpn bar widget needs, step by step, in a terminal the
+# user can see (the panel opens it with omarchy-launch-floating-terminal-with-presentation):
+#
+#   install     the sevpn package pinned in setup/sevpn.pin (checked against its SHA-256)
+#   client      the SoftEther VPN Client from the AUR package softethervpn
+#   service     sevpnd enabled and running
+#   connection  sevpn-gui opened when there is no connection yet
+#
+#   sevpn-setup [--step install|client|service|connection|all] [--yes]
+#
+# Every step checks first and skips what is already done, so running it again
+# is harmless. Each change is asked for (default no) unless --yes is given, and
+# sudo asks for the password here, in the open, never from the bar.
+set -uo pipefail
+
+# Commands come from root-owned system directories only, not the inherited PATH.
+trusted_path() {
+  local dir owner mode out=""
+  for dir in /usr/bin /usr/share/omarchy/bin; do
+    [[ -d $dir ]] || continue
+    read -r owner mode < <(/usr/bin/stat -Lc '%u %a' "$dir" 2>/dev/null) || continue
+    if [[ $owner != 0 ]] || (( (8#$mode & 8#022) != 0 )); then continue; fi
+    out="${out:+$out:}$dir"
+  done
+  printf '%s' "${out:-/usr/bin}"
+}
+user_path=${PATH:-}
+PATH=$(trusted_path)
+export PATH
+
+here=$(cd -- "$(dirname -- "$(realpath -- "${BASH_SOURCE[0]}")")/.." && pwd)
+pin_file="$here/setup/sevpn.pin"
+releases="https://github.com/mfabijanic/sevpn/releases"
+readme="https://github.com/mfabijanic/sevpn#build-and-install"
+
+# ---- messages (English, Croatian when Omarchy's language is Croatian) ----
+
+lang=en
+if command -v omarchy-language > /dev/null 2>&1; then
+  [[ $(omarchy-language 2>/dev/null) == hr* ]] && lang=hr
+elif [[ ${LANG:-} == hr* ]]; then
+  lang=hr
+fi
+
+declare -A EN HR
+EN[title]="sevpn setup"
+HR[title]="Postavljanje sevpn-a"
+EN[usage]="Usage: sevpn-setup [--step install|client|service|connection|all] [--yes]"
+HR[usage]="Upotreba: sevpn-setup [--step install|client|service|connection|all] [--yes]"
+EN[unsupported]="This setup installs Arch Linux packages (x86_64). On other systems install sevpn by hand: %1"
+HR[unsupported]="Ovo postavljanje instalira Arch Linux pakete (x86_64). Na drugim sustavima sevpn instalirajte ručno: %1"
+EN[yes_no]="[y/N]"
+HR[yes_no]="[d/N]"
+EN[skipped]="Skipped."
+HR[skipped]="Preskočeno."
+EN[step_install]="1. sevpn"
+HR[step_install]="1. sevpn"
+EN[step_client]="2. SoftEther VPN Client"
+HR[step_client]="2. SoftEther VPN Client"
+EN[step_service]="3. sevpn service"
+HR[step_service]="3. Servis sevpn"
+EN[step_connection]="4. VPN connection"
+HR[step_connection]="4. VPN veza"
+EN[pin_bad]="The pinned package in %1 is not valid."
+HR[pin_bad]="Pinani paket u %1 nije ispravan."
+EN[have_sevpn]="sevpn %1 is installed."
+HR[have_sevpn]="sevpn %1 je instaliran."
+EN[foreign_sevpn]="sevpnctl was installed without pacman (%1); it is left as it is."
+HR[foreign_sevpn]="sevpnctl je instaliran mimo pacmana (%1); ostaje kakav jest."
+EN[ask_install]="Install sevpn %1 from %2?"
+HR[ask_install]="Instalirati sevpn %1 s %2?"
+EN[ask_update]="Update sevpn %1 to %2 from %3?"
+HR[ask_update]="Ažurirati sevpn %1 na %2 s %3?"
+EN[downloading]="Downloading %1…"
+HR[downloading]="Preuzimanje %1…"
+EN[download_failed]="The download failed."
+HR[download_failed]="Preuzimanje nije uspjelo."
+EN[checksum_ok]="SHA-256 matches the pinned %1."
+HR[checksum_ok]="SHA-256 odgovara pinanom %1."
+EN[checksum_bad]="SHA-256 does not match the pin: the file is not installed."
+HR[checksum_bad]="SHA-256 ne odgovara pinu: fajl se ne instalira."
+EN[install_failed]="pacman could not install the package."
+HR[install_failed]="pacman nije mogao instalirati paket."
+EN[have_client]="softethervpn %1 is installed."
+HR[have_client]="softethervpn %1 je instaliran."
+EN[client_about]="sevpn needs the SoftEther VPN Client. The AUR package softethervpn builds it from source (a few minutes)."
+HR[client_about]="sevpn treba SoftEther VPN Client. AUR paket softethervpn gradi ga iz izvora (nekoliko minuta)."
+EN[ask_client]="Install softethervpn from the AUR?"
+HR[ask_client]="Instalirati softethervpn s AUR-a?"
+EN[client_failed]="softethervpn could not be installed."
+HR[client_failed]="softethervpn se nije mogao instalirati."
+EN[client_service]="softethervpn-client.service is enabled, but sevpnd starts and stops vpnclient itself."
+HR[client_service]="softethervpn-client.service je uključen, a sevpnd sam pokreće i zaustavlja vpnclient."
+EN[ask_client_service]="Disable softethervpn-client.service?"
+HR[ask_client_service]="Isključiti softethervpn-client.service?"
+EN[unsafe_client]="%1 is not owned by root (or others can write to it): sevpnd, which runs as root, does not use it."
+HR[unsafe_client]="%1 nije u vlasništvu roota (ili ga drugi mogu mijenjati): sevpnd, koji radi kao root, ga ne koristi."
+EN[ask_copy_config]="Copy its vpn_client.config (accounts and saved passwords) to the packaged client?"
+HR[ask_copy_config]="Kopirati njegov vpn_client.config (računi i spremljene lozinke) u klijent iz paketa?"
+EN[ask_move_aside]="Back it up and move it aside to %1?"
+HR[ask_move_aside]="Napraviti sigurnosnu kopiju i maknuti ga u %1?"
+EN[backup]="Backup: %1"
+HR[backup]="Sigurnosna kopija: %1"
+EN[service_running]="sevpnd is running."
+HR[service_running]="sevpnd radi."
+EN[ask_service]="Enable and start sevpnd (also after a restart of the computer)?"
+HR[ask_service]="Uključiti i pokrenuti sevpnd (i nakon ponovnog pokretanja računala)?"
+EN[ask_restart]="Restart sevpnd so it uses the new %1? Active VPN connections drop."
+HR[ask_restart]="Ponovno pokrenuti sevpnd da koristi novi %1? Aktivne VPN veze se prekidaju."
+EN[service_failed]="sevpnd could not be started: journalctl -u sevpnd"
+HR[service_failed]="sevpnd se nije mogao pokrenuti: journalctl -u sevpnd"
+EN[have_connections]="Connections: %1"
+HR[have_connections]="Veze: %1"
+EN[no_list]="sevpnctl list did not answer; check the service."
+HR[no_list]="sevpnctl list nije odgovorio; provjerite servis."
+EN[no_connection]="There is no VPN connection yet. Add one, or import a .vpn file, in sevpn-gui."
+HR[no_connection]="Još nema VPN veze. Dodajte je ili uvezite .vpn fajl u sevpn-gui."
+EN[ask_gui]="Open sevpn-gui now?"
+HR[ask_gui]="Otvoriti sevpn-gui sada?"
+EN[needs_install]="sevpn is not installed: run the install step first."
+HR[needs_install]="sevpn nije instaliran: prvo pokrenite korak instalacije."
+EN[finished]="Done."
+HR[finished]="Gotovo."
+EN[failed]="Not finished: see the messages above."
+HR[failed]="Nije završeno: pogledajte poruke iznad."
+
+t() {
+  local key=$1 text i
+  shift
+  if [[ $lang == hr && -n ${HR[$key]+x} ]]; then text=${HR[$key]}; else text=${EN[$key]:-$key}; fi
+  for (( i = $#; i >= 1; i-- )); do text=${text//%$i/${!i}}; done
+  printf '%s' "$text"
+}
+
+bold=$'\033[1m' dim=$'\033[2m' red=$'\033[31m' reset=$'\033[0m'
+[[ -t 1 ]] || { bold="" dim="" red="" reset=""; }
+say() { printf '%s\n' "$*"; }
+head2() { printf '\n%s%s%s\n' "$bold" "$*" "$reset"; }
+note() { printf '%s%s%s\n' "$dim" "$*" "$reset"; }
+fail() { printf '%s%s%s\n' "$red" "$*" "$reset" >&2; }
+
+assume_yes=0
+# Default no: holding return through the questions changes nothing.
+ask() {
+  local answer
+  (( assume_yes )) && return 0
+  [[ -t 0 ]] || return 1
+  read -r -p "$1 $(t yes_no) " answer || return 1
+  [[ ${answer,,} =~ ^(y|yes|d|da)$ ]]
+}
+
+# ---- the pinned package ----
+
+pin_version="" pin_file_name="" pin_sha256="" pin_url=""
+
+read_pin() {
+  local key value
+  [[ -r $pin_file ]] || return 1
+  while IFS='=' read -r key value; do
+    case $key in
+      version) pin_version=$value ;;
+      file) pin_file_name=$value ;;
+      sha256) pin_sha256=$value ;;
+      url) pin_url=$value ;;
+    esac
+  done < <(grep -E '^[a-z0-9]+=' "$pin_file")
+  # Only a package of this project, from its own releases, over https.
+  [[ $pin_version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+    && [[ $pin_file_name =~ ^sevpn-[0-9.]+-[0-9]+-x86_64\.pkg\.tar\.zst$ ]] \
+    && [[ $pin_sha256 =~ ^[0-9a-f]{64}$ ]] \
+    && [[ $pin_url == "$releases/download/v$pin_version/$pin_file_name" ]]
+}
+
+installed_version() {
+  pacman -Q "$1" 2>/dev/null | awk '{print $2}'
+}
+
+restart_reason=""
+work=""
+trap '[[ -n $work ]] && rm -rf -- "$work"' EXIT
+
+step_install() {
+  head2 "$(t step_install)"
+  if ! read_pin; then
+    fail "$(t pin_bad "$pin_file")"
+    return 1
+  fi
+  local have
+  have=$(installed_version sevpn)
+  if [[ -n $have ]] && (( $(vercmp "$have" "$pin_version") >= 0 )); then
+    say "$(t have_sevpn "$have")"
+    return 0
+  fi
+  if [[ -z $have ]]; then
+    local foreign
+    foreign=$(PATH=$user_path command -v sevpnctl 2>/dev/null)
+    if [[ -n $foreign ]]; then
+      say "$(t foreign_sevpn "$foreign")"
+      return 0
+    fi
+    ask "$(t ask_install "$pin_version" "$releases")" || { note "$(t skipped)"; return 1; }
+  else
+    ask "$(t ask_update "$have" "$pin_version" "$releases")" || { note "$(t skipped)"; return 1; }
+  fi
+
+  work=$(mktemp -d) || return 1
+  say "$(t downloading "$pin_file_name")"
+  if ! curl --fail --location --proto '=https' --tlsv1.2 --silent --show-error \
+      --output "$work/$pin_file_name" -- "$pin_url"; then
+    fail "$(t download_failed)"
+    return 1
+  fi
+  if ! (cd "$work" && printf '%s  %s\n' "$pin_sha256" "$pin_file_name" | sha256sum --check --status); then
+    fail "$(t checksum_bad)"
+    return 1
+  fi
+  say "$(t checksum_ok "$pin_version")"
+  if ! sudo pacman -U --needed --noconfirm -- "$work/$pin_file_name"; then
+    fail "$(t install_failed)"
+    return 1
+  fi
+  [[ -n $have ]] && restart_reason="sevpn $pin_version"
+  return 0
+}
+
+# Hand-unpacked clients that sevpnd skips because root does not own them.
+client_dirs=(/opt/softether/vpnclient /opt/vpnclient /usr/local/vpnclient)
+packaged_home=/usr/lib/softethervpn/vpnclient
+
+unsafe_dir() {
+  local dir=$1 owner mode
+  while [[ $dir != / && -n $dir ]]; do
+    read -r owner mode < <(stat -Lc '%u %a' "$dir" 2>/dev/null) || return 1
+    if [[ $owner != 0 ]] || (( (8#$mode & 8#022) != 0 )); then return 0; fi
+    dir=$(dirname -- "$dir")
+  done
+  return 1
+}
+
+step_client() {
+  head2 "$(t step_client)"
+  local have
+  have=$(installed_version softethervpn)
+  if [[ -n $have ]]; then
+    say "$(t have_client "$have")"
+  else
+    say "$(t client_about)"
+    ask "$(t ask_client)" || { note "$(t skipped)"; return 1; }
+    if ! omarchy-pkg-aur-add softethervpn; then
+      fail "$(t client_failed)"
+      return 1
+    fi
+    restart_reason="softethervpn"
+  fi
+
+  if [[ $(systemctl is-enabled softethervpn-client.service 2>/dev/null) == enabled ]]; then
+    say "$(t client_service)"
+    if ask "$(t ask_client_service)"; then
+      sudo systemctl disable --now softethervpn-client.service || return 1
+    fi
+  fi
+
+  local dir
+  for dir in "${client_dirs[@]}"; do
+    if [[ ! -x $dir/vpnclient ]] || ! unsafe_dir "$dir"; then continue; fi
+    say "$(t unsafe_client "$dir")"
+    if [[ -f $dir/vpn_client.config && -d $packaged_home ]] \
+        && ! sudo test -e "$packaged_home/vpn_client.config" \
+        && ask "$(t ask_copy_config)"; then
+      sudo install -m 600 -o root -g root -- "$dir/vpn_client.config" "$packaged_home/vpn_client.config" || return 1
+      restart_reason="softethervpn"
+    fi
+    local aside backup
+    aside="$dir.old-$(date +%Y%m%d%H%M%S)"
+    if ask "$(t ask_move_aside "$aside")"; then
+      backup="$HOME/$(basename -- "$dir")-$(date +%Y%m%d%H%M%S).tar"
+      # The backup belongs to the user: root reads, the user's shell writes the file.
+      # shellcheck disable=SC2024
+      (umask 077 && sudo tar -cf - -C "$(dirname -- "$dir")" "$(basename -- "$dir")" > "$backup") || return 1
+      say "$(t backup "$backup")"
+      sudo mv -- "$dir" "$aside" || return 1
+    fi
+  done
+  return 0
+}
+
+step_service() {
+  head2 "$(t step_service)"
+  if [[ -z $(systemctl list-unit-files --no-legend sevpnd.service 2>/dev/null) ]]; then
+    fail "$(t needs_install)"
+    return 1
+  fi
+  local enabled active
+  enabled=$(systemctl is-enabled sevpnd.service 2>/dev/null)
+  active=$(systemctl is-active sevpnd.service 2>/dev/null)
+  if [[ $enabled != enabled ]]; then
+    if ask "$(t ask_service)"; then
+      sudo systemctl enable sevpnd.service || { fail "$(t service_failed)"; return 1; }
+    elif [[ $active != active ]]; then
+      note "$(t skipped)"
+      return 1
+    fi
+  fi
+  if [[ $active != active ]]; then
+    sudo systemctl start sevpnd.service || { fail "$(t service_failed)"; return 1; }
+  elif [[ -n $restart_reason ]] && ask "$(t ask_restart "$restart_reason")"; then
+    # sevpnd finds the SoftEther client, and runs its own binary, as it starts.
+    sudo systemctl restart sevpnd.service || { fail "$(t service_failed)"; return 1; }
+  fi
+  say "$(t service_running)"
+  return 0
+}
+
+step_connection() {
+  head2 "$(t step_connection)"
+  local sevpnctl names
+  sevpnctl=$(PATH=$PATH:$user_path command -v sevpnctl 2>/dev/null) || { fail "$(t needs_install)"; return 1; }
+  if ! names=$("$sevpnctl" --lang "$lang" list 2>/dev/null | awk '{print $1}' | paste -sd ' '); then
+    fail "$(t no_list)"
+    return 1
+  fi
+  if [[ -n $names ]]; then
+    say "$(t have_connections "$names")"
+    return 0
+  fi
+  say "$(t no_connection)"
+  if ask "$(t ask_gui)"; then
+    setsid uwsm-app -- sevpn-gui > /dev/null 2>&1 < /dev/null &
+  fi
+  return 0
+}
+
+# ---- main ----
+
+run_step() {
+  case $1 in
+    install) step_install ;;
+    client) step_client ;;
+    service) step_service ;;
+    connection) step_connection ;;
+  esac
+}
+
+step=all
+while (( $# > 0 )); do
+  case $1 in
+    --step) step=${2:-}; shift 2 || { say "$(t usage)" >&2; exit 2; } ;;
+    --step=*) step=${1#--step=}; shift ;;
+    --yes|-y) assume_yes=1; shift ;;
+    -h|--help) say "$(t usage)"; exit 0 ;;
+    *) say "$(t usage)" >&2; exit 2 ;;
+  esac
+done
+case $step in
+  install|client|service|connection|all) ;;
+  *) say "$(t usage)" >&2; exit 2 ;;
+esac
+
+if ! command -v pacman > /dev/null 2>&1 || [[ $(uname -m) != x86_64 ]]; then
+  fail "$(t unsupported "$readme")"
+  exit 3
+fi
+
+say "${bold}$(t title)${reset}"
+status=0
+if [[ $step == all ]]; then
+  for s in install client service connection; do
+    run_step "$s" || { status=1; break; }
+  done
+else
+  run_step "$step" || status=1
+fi
+
+echo
+if (( status == 0 )); then say "$(t finished)"; else fail "$(t failed)"; fi
+exit "$status"

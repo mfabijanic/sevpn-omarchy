@@ -1,0 +1,6 @@
+# The sevpn package bin/sevpn-setup installs. Written by scripts/pin-sevpn.sh from the
+# SHA256SUMS of the release; the checksum is checked before pacman sees the file.
+version=0.6.1
+file=sevpn-0.6.1-1-x86_64.pkg.tar.zst
+sha256=995d9a2afe4c357d051976fef92cf6923006da30f15fdd8ef2e8301dc6889911
+url=https://github.com/mfabijanic/sevpn/releases/download/v0.6.1/sevpn-0.6.1-1-x86_64.pkg.tar.zst
