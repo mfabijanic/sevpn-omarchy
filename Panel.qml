@@ -17,13 +17,16 @@ Panel {
 
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
 
-  // Keyboard cursor over one flat list: the switch, the internet bypass (when
-  // offered), each connection, then "Open sevpn".
+  // Keyboard cursor over one flat list: the switch, the internet bypass or the
+  // setup button (never both: the bypass needs a connected connection), each
+  // connection, then "Open sevpn".
   property int cursorIndex: 0
   property bool cursorActive: false
   readonly property var connections: vpn.connections
   readonly property int bypassIndex: 1
-  readonly property int connectionBase: bypassVisible ? 2 : 1
+  readonly property int setupIndex: 1
+  readonly property bool setupVisible: vpn.setupStep !== ""
+  readonly property int connectionBase: bypassVisible || setupVisible ? 2 : 1
   readonly property int openIndex: connectionBase + (vpn.usable ? connections.length : 0)
   readonly property int cursorCount: openIndex + 1
 
@@ -60,6 +63,7 @@ Panel {
   function activateCursor() {
     if (cursorIndex === 0) togglePrimary()
     else if (bypassVisible && cursorIndex === bypassIndex) toggleBypass()
+    else if (setupVisible && cursorIndex === setupIndex) runSetup()
     else if (cursorIndex < openIndex) vpn.toggle(connections[cursorIndex - connectionBase].name, actionLabels)
     else openApp()
   }
@@ -78,6 +82,21 @@ Panel {
   function openApp() {
     vpn.openApp()
     root.close()
+  }
+
+  function runSetup() {
+    vpn.runSetup()
+    root.close()
+  }
+
+  // The setup checklist: sevpn installed, the service running, a connection.
+  // done: in place; current: the step the button runs.
+  readonly property var setupItems: {
+    var step = vpn.setupStep
+    var order = ["install", "service", "connection"]
+    var at = order.indexOf(step === "update" ? "install" : step)
+    var keys = [step === "update" ? "setup.item.update" : "setup.item.install", "setup.item.service", "setup.item.connection"]
+    return keys.map(function(key, i) { return { label: strings.t(key), done: i < at, current: i === at } })
   }
 
   function hover(index) {
@@ -251,14 +270,64 @@ Panel {
             onClicked: root.toggleBypass()
           }
 
+          // Setup: what is in place, and one button for the next step.
+          Column {
+            visible: root.setupVisible
+            width: parent.width
+            spacing: Style.space(6)
+
+            PanelSectionHeader {
+              text: strings.t("setup.title")
+              foreground: root.foreground
+              fontFamily: root.fontFamily
+            }
+
+            Repeater {
+              model: root.setupVisible ? root.setupItems : []
+              RowLayout {
+                required property var modelData
+                width: parent.width
+                spacing: Style.space(8)
+
+                Text {
+                  textFormat: Text.PlainText
+                  text: modelData.done ? Model.GLYPH_DONE : Model.GLYPH_TODO
+                  color: modelData.current ? root.foreground : root.dim
+                  font.family: root.fontFamily
+                  font.pixelSize: Style.font.icon
+                  Layout.leftMargin: Style.space(10)
+                  Layout.preferredWidth: Style.font.icon * 1.4
+                }
+
+                Text {
+                  textFormat: Text.PlainText
+                  Layout.fillWidth: true
+                  text: modelData.label
+                  color: modelData.current ? root.foreground : root.dim
+                  font.family: root.fontFamily
+                  font.pixelSize: Style.font.bodySmall
+                  font.bold: modelData.current
+                  elide: Text.ElideRight
+                }
+              }
+            }
+
+            ActionRow {
+              width: parent.width
+              cursorIndex: root.setupIndex
+              glyph: Model.GLYPH_SETUP
+              label: strings.t("setup.action." + (vpn.setupStep || "install"))
+              detail: strings.t(vpn.setupStep === "connection" ? "setup.detail.connection" : "setup.detail.terminal")
+              onActivated: root.runSetup()
+            }
+          }
+
           Text {
             textFormat: Text.PlainText
             visible: text !== ""
             width: parent.width
             text: vpn.lastError !== "" ? vpn.lastError
                 : vpn.actionStatus !== "" ? vpn.actionStatus
-                : root.barState === "missing" || root.barState === "outdated" ? strings.t("help.install")
-                : vpn.tool === "ok" && !vpn.available ? strings.t("help.service")
                 : ""
             color: vpn.lastError !== "" ? root.urgent : root.dim
             font.family: root.fontFamily

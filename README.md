@@ -43,13 +43,15 @@ than 30 s, which then shows an error. A stalled `sevpnctl` therefore cannot keep
 The widget is a front end for sevpn, which is installed separately:
 
 - [sevpn](https://github.com/mfabijanic/sevpn) 0.2.0 or newer (for `sevpnctl monitor`), and 0.5.0 or newer
-  for the internet bypass switch; see [Build and install](https://github.com/mfabijanic/sevpn#build-and-install).
+  for the internet bypass switch. The panel's setup installs it on Arch Linux / Omarchy (see below);
+  elsewhere see [Build and install](https://github.com/mfabijanic/sevpn#build-and-install).
   The bypass switch also needs a connection that allows it (`allow_bypass`, "Allow internet bypass" in
   sevpn's connection editor).
 - SoftEther VPN Client, which sevpn controls.
 - At least one connection set up in sevpn.
 
-Without sevpn the bar icon shows a warning. This is sevpn's own window, which *Open sevpn* starts:
+Without sevpn the bar icon shows a warning and the panel offers the setup. This is sevpn's own window,
+which *Open sevpn* starts:
 
 <a href="https://github.com/mfabijanic/sevpn"><img src="https://raw.githubusercontent.com/mfabijanic/sevpn/main/docs/screenshot.png" alt="The sevpn window, a separate program: the connection list and an active VPN session" width="600"></a>
 
@@ -61,6 +63,30 @@ omarchy plugin add https://github.com/mfabijanic/sevpn-omarchy.git --enable
 
 The widget lands in the right section of the bar; move it with
 `omarchy bar move io.github.mfabijanic.sevpn --section left`.
+
+Then open the panel. Until everything is in place it shows a **Setup** checklist (sevpn installed, its
+service running, a VPN connection added) and one button for the next step. Install, update and start
+run `bin/sevpn-setup` in Omarchy's floating terminal, which asks before every change (default no) and
+lets sudo ask for the password there:
+
+1. **sevpn**: downloads the package pinned in [`setup/sevpn.pin`](setup/sevpn.pin) from the
+   [sevpn releases](https://github.com/mfabijanic/sevpn/releases) over https, checks its SHA-256 against the
+   pin and installs it with `sudo pacman -U`. A sevpn that is already installed, at least as new as the pin,
+   is left alone, and so is one installed without pacman. A newer pin comes with `omarchy plugin update`.
+2. **SoftEther VPN Client**: the AUR package `softethervpn` (`omarchy-pkg-aur-add`, built from source). Its
+   `softethervpn-client.service` stays disabled, since sevpnd starts vpnclient itself. A client unpacked by
+   hand that root does not own (sevpnd ignores it) can be moved aside, with a backup, after copying its
+   `vpn_client.config` to the packaged client.
+3. **Service**: `sudo systemctl enable --now sevpnd`, and a restart when sevpn or the client changed.
+4. **Connection**: *Add a VPN connection* opens `sevpn-gui`, to add a connection or import a `.vpn` file.
+
+The setup can also run by hand, all steps or one:
+
+```sh
+~/.config/omarchy/plugins/io.github.mfabijanic.sevpn/bin/sevpn-setup [--step install|client|service|connection]
+```
+
+On other systems, or for a sevpn built from source, follow the [sevpn README](https://github.com/mfabijanic/sevpn#build-and-install).
 
 Settings (Setup > Plugins):
 
@@ -79,9 +105,13 @@ omarchy plugin remove io.github.mfabijanic.sevpn
 
 ```sh
 node --test tests/
+shellcheck bin/sevpn-setup scripts/pin-sevpn.sh
 omarchy plugin validate .
 omarchy agent look plugin "$PWD"
 ```
+
+After a sevpn release, pin its package: `scripts/pin-sevpn.sh vX.Y.Z` (needs `gh`; checks the download
+against the release's `SHA256SUMS`).
 
 ## License
 

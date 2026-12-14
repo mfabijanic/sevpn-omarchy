@@ -34,6 +34,8 @@ Item {
 
   readonly property var view: ({ tool: tool, available: available, error: daemonError, connections: connections })
   readonly property string barState: Model.barState(view)
+  // install | update | service | connection, or "" (see Model.setupStep).
+  readonly property string setupStep: Model.setupStep(view)
   readonly property string primary: Model.primaryConnection(connections, lastUsed)
   readonly property var primaryConnection: Model.findConnection(connections, primary)
   readonly property bool busy: actionProcess.running
@@ -126,10 +128,12 @@ Item {
         root.tool = "outdated"
       }
       root.available = false
-      // Back off 1, 2, 4 ... 30 s; a missing tool is checked every 30 s.
+      // Back off 1, 2, 4 ... 30 s; a missing tool is checked every 30 s, and
+      // every 3 s while a setup the panel started may still be running.
       var delay = root._restarting ? 200
         : root.tool === "missing" || root.tool === "outdated" ? 30000
         : Math.min(30000, 1000 * Math.pow(2, root._failures))
+      if (Date.now() < root._setupUntil) delay = Math.min(delay, 3000)
       root._restarting = false
       root._failures++
       monitorRestart.interval = delay
@@ -253,6 +257,24 @@ Item {
 
   function openApp() {
     Quickshell.execDetached(["uwsm-app", "--", "sevpn-gui"])
+  }
+
+  // ---- setup ----
+
+  // bin/sevpn-setup of this plugin, as a file path.
+  readonly property string setupScript: decodeURIComponent(String(Qt.resolvedUrl("bin/sevpn-setup")).replace(/^file:\/\//, ""))
+  property double _setupUntil: 0
+
+  // Runs the setup in Omarchy's floating terminal, where sudo can ask for the
+  // password; a connection is added in sevpn-gui instead.
+  function runSetup() {
+    if (setupStep === "connection") {
+      openApp()
+      return
+    }
+    if (setupStep === "") return
+    Quickshell.execDetached(["omarchy-launch-floating-terminal-with-presentation", Model.setupCommand(setupScript)])
+    _setupUntil = Date.now() + 15 * 60 * 1000
   }
 
   Timer {

@@ -195,3 +195,24 @@ test("tooltip marks the internet bypass", () => {
     { name: "office", state: "connected", bypass: true }, { name: "home", state: "disconnected", bypass: true }] }
   assert.equal(M.tooltip(view, tr), "T\noffice: Connected · bypass\nhome: Off")
 })
+
+test("setup step follows the first missing piece", () => {
+  const view = (tool, available, connections) => ({ tool, available, connections })
+  assert.equal(M.setupStep(null), "")
+  assert.equal(M.setupStep(view("starting", false, [])), "")
+  assert.equal(M.setupStep(view("missing", false, [])), "install")
+  assert.equal(M.setupStep(view("outdated", false, [])), "update")
+  assert.equal(M.setupStep(view("ok", false, [])), "service")
+  assert.equal(M.setupStep(view("ok", true, [])), "connection")
+  assert.equal(M.setupStep(view("ok", true, [{ name: "a", state: "disconnected" }])), "")
+})
+
+test("the setup command survives any path in bash -c", () => {
+  const { execFileSync } = require("node:child_process")
+  for (const path of ["/home/u/.config/omarchy/plugins/x/bin/sevpn-setup", "/tmp/a b/it's $(id) `x` \"q\";&|<>*?"]) {
+    const quoted = M.shellQuote(path)
+    // printf receives exactly one argument, unchanged.
+    assert.equal(execFileSync("bash", ["-c", "printf '%s|' " + quoted]).toString(), path + "|")
+  }
+  assert.equal(M.setupCommand("/p/q"), "bash '/p/q' --step all")
+})

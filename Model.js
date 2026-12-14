@@ -22,6 +22,9 @@ var GLYPH_FAILED = "\u{F0ECD}"        // md-shield_alert_outline
 var GLYPH_DISCONNECTED = "\u{F099C}"  // md-shield_off_outline
 var GLYPH_VPN = "\u{F0582}"           // md-vpn
 var GLYPH_OPEN = "\u{F03CC}"          // md-open_in_new
+var GLYPH_SETUP = "\u{F0493}"         // md-cog
+var GLYPH_DONE = "\u{F05E0}"          // md-check_circle
+var GLYPH_TODO = "\u{F0130}"          // md-checkbox_blank_circle_outline
 
 var STATES = ["disconnected", "connecting", "configuring", "connected", "reconnecting", "disconnecting", "failed"]
 var NAME_RE = /^[A-Za-z0-9._-]{1,64}$/
@@ -178,6 +181,27 @@ function barState(view) {
   return overallState(view.connections)
 }
 
+// The setup step the panel offers, from the same view as barState:
+// install | update | service | connection, or "" when everything is in place.
+function setupStep(view) {
+  if (!view || view.tool === "starting") return ""
+  if (view.tool === "missing") return "install"
+  if (view.tool === "outdated") return "update"
+  if (!view.available) return "service"
+  return (view.connections || []).length === 0 ? "connection" : ""
+}
+
+// One argument for a shell command line, in single quotes.
+function shellQuote(value) {
+  return "'" + String(value).replace(/'/g, "'\\''") + "'"
+}
+
+// The command line for omarchy-launch-floating-terminal-with-presentation, which
+// runs its arguments joined into a `bash -c` string: the path is quoted there.
+function setupCommand(scriptPath) {
+  return "bash " + shellQuote(scriptPath) + " --step all"
+}
+
 function barGlyph(state) {
   if (state === "connected") return GLYPH_CONNECTED
   if (state === "connecting") return GLYPH_CONNECTING
@@ -282,10 +306,12 @@ if (typeof module !== "undefined") {
     GLYPH_CONNECTED: GLYPH_CONNECTED, GLYPH_CONNECTING: GLYPH_CONNECTING,
     GLYPH_FAILED: GLYPH_FAILED, GLYPH_DISCONNECTED: GLYPH_DISCONNECTED,
     GLYPH_VPN: GLYPH_VPN, GLYPH_OPEN: GLYPH_OPEN,
+    GLYPH_SETUP: GLYPH_SETUP, GLYPH_DONE: GLYPH_DONE, GLYPH_TODO: GLYPH_TODO,
     cleanText: cleanText, validName: validName, parseMonitorLine: parseMonitorLine,
     appendBounded: appendBounded, splitBounded: splitBounded, bypassAvailable: bypassAvailable,
     parseByteCount: parseByteCount, parseStatus: parseStatus, isBusy: isBusy, isActive: isActive,
-    overallState: overallState, barState: barState, barGlyph: barGlyph, stateGlyph: stateGlyph,
+    overallState: overallState, barState: barState, setupStep: setupStep,
+    shellQuote: shellQuote, setupCommand: setupCommand, barGlyph: barGlyph, stateGlyph: stateGlyph,
     findConnection: findConnection, primaryConnection: primaryConnection, stateKey: stateKey,
     formatDuration: formatDuration, formatBytes: formatBytes, format: format, tooltip: tooltip
   }

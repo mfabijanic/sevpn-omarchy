@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.mfabijanic.sevpn",
   "name": "SoftEther VPN",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "author": "Matej Fabijanić",
   "license": "GPL-3.0-or-later",
   "description": "SoftEther VPN connections from sevpn in the Omarchy bar: state at a glance, connect and disconnect, session details, internet bypass.",
