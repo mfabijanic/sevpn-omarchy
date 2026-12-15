@@ -108,6 +108,8 @@ EN[ask_service]="Enable and start sevpnd (also after a restart of the computer)?
 HR[ask_service]="Uključiti i pokrenuti sevpnd (i nakon ponovnog pokretanja računala)?"
 EN[ask_restart]="Restart sevpnd so it uses the new %1? Active VPN connections drop."
 HR[ask_restart]="Ponovno pokrenuti sevpnd da koristi novi %1? Aktivne VPN veze se prekidaju."
+EN[restarting]="Restarting sevpnd so it uses the SoftEther VPN Client…"
+HR[restarting]="Ponovno pokretanje sevpnd-a da koristi SoftEther VPN Client…"
 EN[service_failed]="sevpnd could not be started: journalctl -u sevpnd"
 HR[service_failed]="sevpnd se nije mogao pokrenuti: journalctl -u sevpnd"
 EN[have_connections]="Connections: %1"
@@ -304,8 +306,14 @@ step_service() {
   fi
   if [[ $active != active ]]; then
     sudo systemctl start sevpnd.service || { fail "$(t service_failed)"; return 1; }
+  elif [[ $restart_reason == softethervpn ]]; then
+    # The client was just installed (or given its configuration), so no VPN connection can be
+    # up to drop. sevpnd 0.6.1 and older look for the client only as they start, and the bar
+    # widget may already have started sevpnd, through D-Bus, right after sevpn was installed.
+    say "$(t restarting)"
+    sudo systemctl restart sevpnd.service || { fail "$(t service_failed)"; return 1; }
   elif [[ -n $restart_reason ]] && ask "$(t ask_restart "$restart_reason")"; then
-    # sevpnd finds the SoftEther client, and runs its own binary, as it starts.
+    # sevpnd runs its new binary only after a restart.
     sudo systemctl restart sevpnd.service || { fail "$(t service_failed)"; return 1; }
   fi
   say "$(t service_running)"
