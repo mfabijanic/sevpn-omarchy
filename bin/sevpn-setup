@@ -68,8 +68,10 @@ EN[have_sevpn]="sevpn %1 is installed."
 HR[have_sevpn]="sevpn %1 je instaliran."
 EN[foreign_sevpn]="sevpnctl was installed without pacman (%1); it is left as it is."
 HR[foreign_sevpn]="sevpnctl je instaliran mimo pacmana (%1); ostaje kakav jest."
-EN[ask_install]="Install sevpn %1 from %2?"
-HR[ask_install]="Instalirati sevpn %1 s %2?"
+EN[service_notice]="The package installs sevpnd, a system service that runs as root and starts on demand over D-Bus. The bar widget starts it as soon as sevpn is installed, to show the VPN state; step 3 only decides whether it also starts at boot."
+EN[ask_install]="Install sevpn %1 with the sevpnd service, from %2?"
+HR[service_notice]="Paket instalira sevpnd, sistemski servis koji radi kao root i pokreće se na zahtjev preko D-Bus-a. Widget u baru ga pokreće čim se sevpn instalira, da prikaže stanje VPN-a; korak 3 samo odlučuje pokreće li se i pri pokretanju računala."
+HR[ask_install]="Instalirati sevpn %1 sa servisom sevpnd, s %2?"
 EN[ask_update]="Update sevpn %1 to %2 from %3?"
 HR[ask_update]="Ažurirati sevpn %1 na %2 s %3?"
 EN[downloading]="Downloading %1…"
@@ -199,6 +201,8 @@ step_install() {
       say "$(t foreign_sevpn "$foreign")"
       return 0
     fi
+    # Consent covers the service too: installing sevpn makes sevpnd activatable at once.
+    say "$(t service_notice)"
     ask "$(t ask_install "$pin_version" "$releases")" || { note "$(t skipped)"; return 1; }
   else
     # An older sevpn still works: going on without the update is fine.

@@ -83,7 +83,10 @@ lets sudo ask for the password there:
 
 1. **sevpn**: downloads the package pinned in [`setup/sevpn.pin`](setup/sevpn.pin) from the
    [sevpn releases](https://github.com/mfabijanic/sevpn/releases) over https, checks its SHA-256 against the
-   pin and installs it with `sudo pacman -U`. A sevpn that is already installed, at least as new as the pin,
+   pin and installs it with `sudo pacman -U`. Before asking, it says that the package brings `sevpnd`, a
+   system service that runs as root and starts on demand over D-Bus, and that the bar widget starts it as
+   soon as sevpn is installed (step 3 only decides about starting it at boot). A sevpn that is already
+   installed, at least as new as the pin,
    is left alone, and so is one installed without pacman. A newer pin comes with `omarchy plugin update`.
 2. **SoftEther VPN Client**: the AUR package `softethervpn` (`omarchy-pkg-aur-add`, built from source). Its
    `softethervpn-client.service` stays disabled, since sevpnd starts vpnclient itself. A client unpacked by
