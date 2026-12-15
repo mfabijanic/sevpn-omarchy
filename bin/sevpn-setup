@@ -96,20 +96,18 @@ EN[ask_client_service]="Disable softethervpn-client.service?"
 HR[ask_client_service]="Isključiti softethervpn-client.service?"
 EN[unsafe_client]="%1 is not owned by root (or others can write to it): sevpnd, which runs as root, does not use it."
 HR[unsafe_client]="%1 nije u vlasništvu roota (ili ga drugi mogu mijenjati): sevpnd, koji radi kao root, ga ne koristi."
-EN[ask_copy_config]="Copy its vpn_client.config (accounts and saved passwords) to the packaged client?"
-HR[ask_copy_config]="Kopirati njegov vpn_client.config (računi i spremljene lozinke) u klijent iz paketa?"
-EN[ask_move_aside]="Back it up and move it aside to %1?"
-HR[ask_move_aside]="Napraviti sigurnosnu kopiju i maknuti ga u %1?"
-EN[backup]="Backup: %1"
-HR[backup]="Sigurnosna kopija: %1"
+EN[passwords_again]="sevpn creates its SoftEther accounts again; set each connection's password again (sevpnctl -c <name> password)."
+HR[passwords_again]="sevpn ponovno stvara svoje SoftEther račune; ponovno postavite lozinku svake veze (sevpnctl -c <ime> password)."
+EN[ask_move_aside]="Move it aside to %1 (only renamed, nothing deleted)?"
+HR[ask_move_aside]="Maknuti ga u %1 (samo preimenovanje, ništa se ne briše)?"
 EN[service_running]="sevpnd is running."
 HR[service_running]="sevpnd radi."
 EN[ask_service]="Enable and start sevpnd (also after a restart of the computer)?"
 HR[ask_service]="Uključiti i pokrenuti sevpnd (i nakon ponovnog pokretanja računala)?"
 EN[ask_restart]="Restart sevpnd so it uses the new %1? Active VPN connections drop."
 HR[ask_restart]="Ponovno pokrenuti sevpnd da koristi novi %1? Aktivne VPN veze se prekidaju."
-EN[restarting]="Restarting sevpnd so it uses the SoftEther VPN Client…"
-HR[restarting]="Ponovno pokretanje sevpnd-a da koristi SoftEther VPN Client…"
+EN[ask_start]="sevpnd is not running. Start it?"
+HR[ask_start]="sevpnd ne radi. Pokrenuti ga?"
 EN[service_failed]="sevpnd could not be started: journalctl -u sevpnd"
 HR[service_failed]="sevpnd se nije mogao pokrenuti: journalctl -u sevpnd"
 EN[have_connections]="Connections: %1"
@@ -203,7 +201,8 @@ step_install() {
     fi
     ask "$(t ask_install "$pin_version" "$releases")" || { note "$(t skipped)"; return 1; }
   else
-    ask "$(t ask_update "$have" "$pin_version" "$releases")" || { note "$(t skipped)"; return 1; }
+    # An older sevpn still works: going on without the update is fine.
+    ask "$(t ask_update "$have" "$pin_version" "$releases")" || { note "$(t skipped)"; return 0; }
   fi
 
   work=$(mktemp -d) || return 1
@@ -228,7 +227,6 @@ step_install() {
 
 # Hand-unpacked clients that sevpnd skips because root does not own them.
 client_dirs=(/opt/softether/vpnclient /opt/vpnclient /usr/local/vpnclient)
-packaged_home=/usr/lib/softethervpn/vpnclient
 
 unsafe_dir() {
   local dir=$1 owner mode
@@ -263,25 +261,17 @@ step_client() {
     fi
   fi
 
-  local dir
+  # A client unpacked by hand where non-root users can write is not used by sevpnd. Nothing is
+  # read from there with root rights: sevpn creates its SoftEther accounts again from its own
+  # configuration, and only the passwords are set again. The directory is only renamed.
+  local dir aside
   for dir in "${client_dirs[@]}"; do
     if [[ ! -x $dir/vpnclient ]] || ! unsafe_dir "$dir"; then continue; fi
     say "$(t unsafe_client "$dir")"
-    if [[ -f $dir/vpn_client.config && -d $packaged_home ]] \
-        && ! sudo test -e "$packaged_home/vpn_client.config" \
-        && ask "$(t ask_copy_config)"; then
-      sudo install -m 600 -o root -g root -- "$dir/vpn_client.config" "$packaged_home/vpn_client.config" || return 1
-      restart_reason="softethervpn"
-    fi
-    local aside backup
+    note "$(t passwords_again)"
     aside="$dir.old-$(date +%Y%m%d%H%M%S)"
     if ask "$(t ask_move_aside "$aside")"; then
-      backup="$HOME/$(basename -- "$dir")-$(date +%Y%m%d%H%M%S).tar"
-      # The backup belongs to the user: root reads, the user's shell writes the file.
-      # shellcheck disable=SC2024
-      (umask 077 && sudo tar -cf - -C "$(dirname -- "$dir")" "$(basename -- "$dir")" > "$backup") || return 1
-      say "$(t backup "$backup")"
-      sudo mv -- "$dir" "$aside" || return 1
+      sudo mv -T -- "$dir" "$aside" || return 1
     fi
   done
   return 0
@@ -296,28 +286,27 @@ step_service() {
   local enabled active
   enabled=$(systemctl is-enabled sevpnd.service 2>/dev/null)
   active=$(systemctl is-active sevpnd.service 2>/dev/null)
-  if [[ $enabled != enabled ]]; then
-    if ask "$(t ask_service)"; then
-      sudo systemctl enable sevpnd.service || { fail "$(t service_failed)"; return 1; }
-    elif [[ $active != active ]]; then
-      note "$(t skipped)"
-      return 1
-    fi
+  if [[ $enabled != enabled ]] && ask "$(t ask_service)"; then
+    sudo systemctl enable --now sevpnd.service || { fail "$(t service_failed)"; return 1; }
+    active=active
   fi
   if [[ $active != active ]]; then
+    ask "$(t ask_start)" || { note "$(t skipped)"; return 1; }
     sudo systemctl start sevpnd.service || { fail "$(t service_failed)"; return 1; }
-  elif [[ $restart_reason == softethervpn ]]; then
-    # The client was just installed (or given its configuration), so no VPN connection can be
-    # up to drop. sevpnd 0.6.1 and older look for the client only as they start, and the bar
-    # widget may already have started sevpnd, through D-Bus, right after sevpn was installed.
-    say "$(t restarting)"
-    sudo systemctl restart sevpnd.service || { fail "$(t service_failed)"; return 1; }
-  elif [[ -n $restart_reason ]] && ask "$(t ask_restart "$restart_reason")"; then
-    # sevpnd runs its new binary only after a restart.
+  elif [[ -n $restart_reason ]] && needs_restart && ask "$(t ask_restart "$restart_reason")"; then
     sudo systemctl restart sevpnd.service || { fail "$(t service_failed)"; return 1; }
   fi
   say "$(t service_running)"
   return 0
+}
+
+# A running sevpnd must restart to run a new sevpn binary, and sevpn 0.6.1 or older also to
+# find a SoftEther client installed after it started (0.6.2 looks for it again by itself).
+needs_restart() {
+  local have
+  [[ $restart_reason != softethervpn ]] && return 0
+  have=$(installed_version sevpn)
+  [[ -z $have ]] || (( $(vercmp "$have" 0.6.2) < 0 ))
 }
 
 step_connection() {

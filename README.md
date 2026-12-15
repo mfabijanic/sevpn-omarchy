@@ -87,9 +87,10 @@ lets sudo ask for the password there:
    is left alone, and so is one installed without pacman. A newer pin comes with `omarchy plugin update`.
 2. **SoftEther VPN Client**: the AUR package `softethervpn` (`omarchy-pkg-aur-add`, built from source). Its
    `softethervpn-client.service` stays disabled, since sevpnd starts vpnclient itself. A client unpacked by
-   hand that root does not own (sevpnd ignores it) can be moved aside, with a backup, after copying its
-   `vpn_client.config` to the packaged client.
-3. **Service**: `sudo systemctl enable --now sevpnd`, and a restart when sevpn or the client changed.
+   hand that root does not own (sevpnd ignores it) can be renamed out of the way; nothing is read from it,
+   so the connections' passwords are set again.
+3. **Service**: `sudo systemctl enable --now sevpnd`, or only a start, each when confirmed, and a
+   restart (also confirmed) after an update of sevpn.
 4. **Connection**: *Add a VPN connection* opens `sevpn-gui`, to add a connection or import a `.vpn` file.
 
 The setup can also run by hand, all steps or one:
