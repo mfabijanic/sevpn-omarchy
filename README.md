@@ -57,14 +57,26 @@ which *Open sevpn* starts:
 
 ## Install
 
+Everything in one line: the plugin, then sevpn, the SoftEther VPN Client and the sevpn service (Arch Linux /
+Omarchy, x86_64), asking before every change:
+
+```sh
+omarchy plugin add https://github.com/mfabijanic/sevpn-omarchy.git --enable && ~/.config/omarchy/plugins/io.github.mfabijanic.sevpn/bin/sevpn-setup
+```
+
+Or add only the plugin and let its panel guide you:
+
 ```sh
 omarchy plugin add https://github.com/mfabijanic/sevpn-omarchy.git --enable
 ```
 
+When the plugin is already installed, `omarchy plugin add` stops the line; run
+`omarchy plugin update io.github.mfabijanic.sevpn` and then `bin/sevpn-setup` instead.
+
 The widget lands in the right section of the bar; move it with
 `omarchy bar move io.github.mfabijanic.sevpn --section left`.
 
-Then open the panel. Until everything is in place it shows a **Setup** checklist (sevpn installed, its
+Open the panel. Until everything is in place it shows a **Setup** checklist (sevpn installed, its
 service running, a VPN connection added) and one button for the next step. Install, update and start
 run `bin/sevpn-setup` in Omarchy's floating terminal, which asks before every change (default no) and
 lets sudo ask for the password there:
